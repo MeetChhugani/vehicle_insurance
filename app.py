@@ -1,28 +1,21 @@
 #!/usr/bin/env python3
-"""Car.ly prediction page and FastAPI endpoint for Vercel."""
+"""Compact Vercel API for the Car.ly prediction demo."""
 from __future__ import annotations
 
-from functools import lru_cache
 from pathlib import Path
 
-import pandas as pd
+import joblib
 import numpy as np
+import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score
-from sklearn.naive_bayes import GaussianNB
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.svm import SVC
-from sklearn.tree import DecisionTreeClassifier
-from xgboost import XGBClassifier
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "data" / "fraud_oracle.csv"
-TRAINING_FEATURES: pd.DataFrame | None = None
-TRAINING_LABELS: pd.Series | None = None
+BUNDLE = joblib.load(ROOT / "model_bundle.joblib")
+MODEL = BUNDLE["model"]
+REPORT = BUNDLE["report"]
+BACKGROUND = BUNDLE["background"]
+
 FEATURES = [
     "Month", "WeekOfMonth", "DayOfWeek", "Make", "AccidentArea",
     "DayOfWeekClaimed", "MonthClaimed", "WeekOfMonthClaimed", "Sex",
@@ -53,88 +46,6 @@ MAPS = {
     "VehiclePrice": {"less than 20000": 15000, "20000 to 29000": 24500, "30000 to 39000": 34500, "40000 to 59000": 44500, "60000 to 69000": 64500, "more than 69000": 74500},
 }
 MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), start=1)}
-
-
-def source_frame() -> pd.DataFrame:
-    df = pd.read_csv(DATA, dtype=str, keep_default_na=False)
-    # Reproduce the notebook's intended relationship feature before dropping PolicyType.
-    # Cell 21 compares the untouched PolicyType string to category + base policy;
-    # cell 23 drops PolicyType and cell 35 maps category afterwards.
-    df["Policy realtion with Base"] = (df["PolicyType"] == df["VehicleCategory"] + " - " + df["BasePolicy"]).astype(int)
-    df = df.drop(columns=["PolicyType", "PolicyNumber", "Unnamed: 33", "Unnamed: 34", "Statement"], errors="ignore")
-    df["DayOfWeekClaimed"] = df["DayOfWeekClaimed"].map(MAPS["DayOfWeekClaimed"])
-    for col in ("Month", "MonthClaimed"):
-        df[col] = df[col].map(MONTHS)
-    # The notebook retained its single source placeholder as integer 0.
-    df["MonthClaimed"] = df["MonthClaimed"].fillna(0)
-    df["DayOfWeekClaimed"] = df["DayOfWeekClaimed"].replace({"0": 0})
-    for col in ("DayOfWeek", "Make", "VehicleCategory", "MaritalStatus", "BasePolicy", "NumberOfSuppliments", "NumberOfCars", "AddressChange_Claim", "PastNumberOfClaims", "AgeOfVehicle", "AgeOfPolicyHolder", "Days_Policy_Accident", "Days_Policy_Claim", "VehiclePrice"):
-        df[col] = df[col].map(MAPS[col])
-    df["AccidentArea"] = df["AccidentArea"].map({"Urban": 1, "Rural": 0})
-    df["Sex"] = df["Sex"].map({"Male": 1, "Female": 0})
-    df["Fault"] = df["Fault"].map({"Policy Holder": 1, "Third Party": 0})
-    for col in ("PoliceReportFiled", "WitnessPresent"):
-        df[col] = df[col].map({"Yes": 1, "No": 0})
-    df["AgentType"] = df["AgentType"].map({"External": 0, "Internal": 1})
-    for col in ("WeekOfMonth", "WeekOfMonthClaimed", "Age", "RepNumber", "Deductible", "DriverRating", "Year"):
-        df[col] = pd.to_numeric(df[col], errors="raise")
-    df["FraudFound_P"] = pd.to_numeric(df["FraudFound_P"], errors="raise").astype(int)
-    df[FEATURES] = df[FEATURES].apply(pd.to_numeric, errors="raise")
-    return df
-
-
-def train_models() -> tuple[dict[str, object], dict, pd.DataFrame, pd.Series]:
-    df = source_frame()
-    x, y = df[FEATURES], df["FraudFound_P"]
-    x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.3, random_state=0)
-    models: dict[str, object] = {}
-    scores: dict[str, float] = {}
-    models["Support Vector"] = SVC().fit(x_train, y_train)
-    models["Naive Bayes"] = GaussianNB().fit(x_train, y_train)
-    errors = []
-    for neighbors in range(1, 30):
-        candidate = KNeighborsClassifier(n_neighbors=neighbors).fit(x_train, y_train)
-        errors.append(float((candidate.predict(x_test) != y_test).mean()))
-    best_neighbors = errors.index(min(errors)) + 1
-    models["K Nearest Neighbours"] = KNeighborsClassifier(n_neighbors=best_neighbors).fit(x_train, y_train)
-
-    best_tree_seed, best_tree_score = 0, -1.0
-    for seed in range(200):
-        candidate = DecisionTreeClassifier(random_state=seed).fit(x_train, y_train)
-        score = accuracy_score(y_test, candidate.predict(x_test))
-        if round(score * 100, 2) > round(best_tree_score * 100, 2):
-            best_tree_seed, best_tree_score = seed, score
-    models["Decision Tree"] = DecisionTreeClassifier(random_state=best_tree_seed).fit(x_train, y_train)
-
-    # Match notebook cells 92–94: select the best of 10 Random Forest seeds
-    # using its original held-out split, then fit it to the training rows.
-    best_forest_seed, best_forest_score = 0, -1.0
-    for seed in range(10):
-        candidate = RandomForestClassifier(random_state=seed)
-        candidate.fit(x_train, y_train)
-        candidate_score = accuracy_score(y_test, candidate.predict(x_test))
-        if round(candidate_score * 100, 2) > round(best_forest_score * 100, 2):
-            best_forest_seed, best_forest_score = seed, candidate_score
-    models["Random Forest"] = RandomForestClassifier(random_state=best_forest_seed).fit(x_train, y_train)
-    models["XGBoost"] = XGBClassifier().fit(x_train, y_train)
-    models["Logistic Regression"] = LogisticRegression().fit(x_train, y_train)
-
-    for name, model in models.items():
-        scores[name] = float(accuracy_score(y_test, model.predict(x_test)))
-    positive_count = int(y.sum())
-    report = {
-        "accuracy": {name: round(score * 100, 2) for name, score in scores.items()},
-        "best_model": max(scores, key=scores.get),
-        "random_forest_seed": best_forest_seed,
-        "random_forest_accuracy": round(best_forest_score * 100, 2),
-        "test_records": len(y_test),
-        "fraud_records": positive_count,
-        "records": len(df),
-        "features": len(FEATURES),
-    }
-    training_features = x_train.reset_index(drop=True)
-    training_labels = y_train.reset_index(drop=True)
-    return models, report, training_features, training_labels
 
 
 DISPLAY_NAMES = {
@@ -174,52 +85,6 @@ def model_score(model, claim: pd.DataFrame) -> tuple[float, str]:
     return 1 / (1 + np.exp(-margin)), "transformed decision score (not a probability)"
 
 
-CATEGORICAL_FEATURES = {
-    "Month", "DayOfWeek", "Make", "AccidentArea", "DayOfWeekClaimed", "MonthClaimed",
-    "Sex", "MaritalStatus", "Fault", "VehicleCategory", "VehiclePrice", "RepNumber",
-    "Deductible", "DriverRating", "Days_Policy_Accident", "Days_Policy_Claim",
-    "PastNumberOfClaims", "AgeOfVehicle", "AgeOfPolicyHolder", "PoliceReportFiled",
-    "WitnessPresent", "AgentType", "NumberOfSuppliments", "AddressChange_Claim",
-    "NumberOfCars", "Year", "BasePolicy", "Policy realtion with Base",
-}
-
-
-def explain_prediction(model, claim: pd.DataFrame, selected_model: str, predicted_class: int | None = None) -> list[dict]:
-    """Single-feature contrast against typical training claims from the other class."""
-    if TRAINING_FEATURES is None or TRAINING_LABELS is None:
-        return []
-    if predicted_class is None:
-        predicted_class = int(model.predict(claim)[0])
-    opposite_class = 0 if predicted_class == 1 else 1
-    reference = TRAINING_FEATURES.loc[TRAINING_LABELS == opposite_class]
-    if reference.empty:
-        return []
-    baseline, _ = model_score(model, claim)
-    original = claim.iloc[0]
-    deltas = []
-    for feature in FEATURES:
-        alternatives = reference[feature]
-        if feature in CATEGORICAL_FEATURES:
-            counts = alternatives.value_counts()
-            alternative = next((float(v) for v in counts.index if float(v) != float(original[feature])), float(original[feature]))
-        else:
-            alternative = float(alternatives.median())
-        if alternative == float(original[feature]):
-            continue
-        changed = claim.copy()
-        changed.loc[changed.index[0], feature] = alternative
-        score_after, _ = model_score(model, changed)
-        change = score_after - baseline
-        if abs(change) > 1e-7:
-            deltas.append({"feature": feature, "value": describe_input(feature, float(original[feature])), "reference_value": describe_input(feature, alternative), "score_after": round(score_after * 100, 1), "change": change})
-    deltas.sort(key=lambda item: abs(item["change"]), reverse=True)
-    contrast_label = "non-fraud-labeled" if opposite_class == 0 else "fraud-labeled"
-    output = []
-    for item in deltas[:5]:
-        output.append({"feature": item["feature"], "label": INPUT_LABELS[item["feature"]], "value": item["value"], "reference_value": item["reference_value"], "direction": "lowered" if item["change"] < 0 else "raised", "score_after": item["score_after"], "change_points": round(abs(item["change"]) * 100, 1), "basis": f"Changing only this input to {item['reference_value']}—a typical value among {contrast_label} training examples—moved the model score to {item['score_after']}%."})
-    return output
-
-
 def shap_explanation(model, claim: pd.DataFrame, training_features: pd.DataFrame) -> dict:
     """Return per-claim SHAP contributions for the fraud-class score."""
     import shap
@@ -228,7 +93,7 @@ def shap_explanation(model, claim: pd.DataFrame, training_features: pd.DataFrame
         raise RuntimeError("Training reference data is not available for SHAP.")
     background = training_features.sample(min(32, len(training_features)), random_state=17)
     supports_probability = hasattr(model, "predict_proba")
-    tree_model = model.__class__.__name__ in {"RandomForestClassifier", "DecisionTreeClassifier", "XGBClassifier"}
+    tree_model = model.__class__.__name__ == "RandomForestClassifier"
 
     if tree_model:
         try:
@@ -353,15 +218,6 @@ def prepare_claim(payload: dict) -> pd.DataFrame:
 
 
 
-def load_models() -> tuple[dict[str, object], dict, pd.DataFrame, pd.Series]:
-    return train_models()
-
-
-@lru_cache(maxsize=1)
-def selected_model_bundle() -> tuple[object, dict, pd.DataFrame]:
-    models, report, training_features, _ = load_models()
-    selected_model = report["best_model"]
-    return models[selected_model], report, training_features
 
 
 app = FastAPI(title="Car.ly claim prediction demo", docs_url=None, redoc_url=None)
@@ -384,31 +240,27 @@ def javascript():
 
 @app.get("/api/status")
 def status():
-    if not selected_model_bundle.cache_info().currsize:
-        return {"ready": False, "message": "The top-accuracy model will be prepared on the first prediction."}
-    _, report, _ = selected_model_bundle()
-    selected_model = report["best_model"]
-    return {"ready": True, "model": selected_model, "accuracy": report["accuracy"][selected_model]}
+    selected_model = REPORT["best_model"]
+    return {"ready": True, "model": selected_model, "accuracy": REPORT["accuracy"][selected_model]}
 
 
 @app.post("/api/predict")
 def predict(payload: dict):
     try:
         claim = prepare_claim(payload)
-        model, report, training_features = selected_model_bundle()
-        predicted = int(model.predict(claim)[0])
-        score, score_label = model_score(model, claim)
-        shap_result = shap_explanation(model, claim, training_features)
+        predicted = int(MODEL.predict(claim)[0])
+        score, score_label = model_score(MODEL, claim)
+        shap_result = shap_explanation(MODEL, claim, BACKGROUND)
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=f"Invalid claim details: {exc}") from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Prediction could not be completed: {exc}") from exc
 
-    selected_model = report["best_model"]
+    selected_model = REPORT["best_model"]
     return {
         "class": predicted,
         "model": selected_model,
-        "accuracy": report["accuracy"][selected_model],
+        "accuracy": REPORT["accuracy"][selected_model],
         "fraud_score": round(score * 100, 1),
         "score_label": score_label,
         "shap_baseline": shap_result["baseline_display"],
@@ -416,5 +268,3 @@ def predict(payload: dict):
         "explanation": shap_result["features"],
         "note": "Model output based on historical training data; this score is not proof of fraud or a calibrated real-world probability.",
     }
-
-

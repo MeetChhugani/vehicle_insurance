@@ -2,8 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "app.py": {
-      "maxDuration": 300,
-      "includeFiles": "{prediction-demo.html,prediction-demo.css,prediction-demo.js,data/fraud_oracle.csv}"
+      "maxDuration": 60,
+      "includeFiles": "{model_bundle.joblib,prediction-demo.html,prediction-demo.css,prediction-demo.js}",
+      "excludeFiles": "{data/**,Car.ly/**,Images/**,site-images/**,index.html,app.js,styles.css,*.pdf,*.ipynb}"
     }
   }
 }
