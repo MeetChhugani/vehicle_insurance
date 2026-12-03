@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Car.ly Streamlit claim-prediction demo. Run: streamlit run app.py"""
+"""Car.ly prediction page and FastAPI endpoint for Vercel."""
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
 import numpy as np
-import streamlit as st
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
@@ -229,15 +231,19 @@ def shap_explanation(model, claim: pd.DataFrame, training_features: pd.DataFrame
     tree_model = model.__class__.__name__ in {"RandomForestClassifier", "DecisionTreeClassifier", "XGBClassifier"}
 
     if tree_model:
-        explainer = shap.TreeExplainer(
-            model,
-            data=background,
-            feature_perturbation="interventional",
-            model_output="probability" if supports_probability else "raw",
-        )
-        raw_values = explainer.shap_values(claim, check_additivity=False)
-        base = np.asarray(explainer.expected_value)
-    else:
+        try:
+            explainer = shap.TreeExplainer(
+                model,
+                data=background,
+                feature_perturbation="interventional",
+                model_output="probability" if supports_probability else "raw",
+            )
+            raw_values = explainer.shap_values(claim, check_additivity=False)
+            base = np.asarray(explainer.expected_value)
+        except Exception:
+            tree_model = False
+
+    if not tree_model:
         def score_function(rows):
             frame = pd.DataFrame(rows, columns=FEATURES)
             if supports_probability:
@@ -347,148 +353,68 @@ def prepare_claim(payload: dict) -> pd.DataFrame:
 
 
 
-@st.cache_resource(show_spinner="Training the seven claim classifiers from the project dataset…")
 def load_models() -> tuple[dict[str, object], dict, pd.DataFrame, pd.Series]:
     return train_models()
 
 
+@lru_cache(maxsize=1)
+def selected_model_bundle() -> tuple[object, dict, pd.DataFrame]:
+    models, report, training_features, _ = load_models()
+    selected_model = report["best_model"]
+    return models[selected_model], report, training_features
 
-def render_app() -> None:
-    st.set_page_config(page_title="Car.ly · Claim prediction", page_icon="🚗", layout="wide", initial_sidebar_state="collapsed")
-    st.markdown(r'''<style>
-      @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&display=swap');
-      html,body,[class*="st-"]{font-family:'DM Sans',sans-serif}.stApp{background:#f5f5f0;color:#292a24}
-      [data-testid="stHeader"]{background:rgba(245,245,240,.9)}.block-container{max-width:1080px;padding:1.4rem 2rem 3rem}
-      .brand{font-size:25px;font-weight:800;letter-spacing:-1.6px;color:#292a24}.brand span{color:#66832f}.kicker{font:9px 'DM Mono',monospace;letter-spacing:.12em;color:#66675e}
-      .hero{padding:2rem 0 1.1rem}.hero h1{font-size:clamp(40px,5vw,62px);font-weight:650;line-height:1;letter-spacing:-.07em;margin:.55rem 0 .65rem;color:#252620!important}.hero em{font-family:Georgia,serif;color:#617d32;font-weight:500}
-      .lead{font-size:13px;line-height:1.8;color:#72736a;max-width:720px}.summary{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:10px;margin:1rem 0 1.25rem}.summary-card{background:white;border:1px solid #e4e4dc;padding:12px 15px;border-radius:4px;min-height:75px}.summary-label{font:8px 'DM Mono',monospace;letter-spacing:.09em;color:#85857b;text-transform:uppercase}.summary-value{font-size:17px;font-weight:650;margin:5px 0 0}.summary-sub{font-size:9px;color:#7a7a71;margin:3px 0 0}
-      .model-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:.7rem 0 1rem}.model-card{background:white;border:1px solid #e4e4dc;padding:10px 12px;border-radius:4px}.model-card.active{border-color:#9fb275;background:#fbfcf7}.model-name{font-size:10px;color:#55564e;margin:0 0 4px}.model-score{font:16px 'DM Mono',monospace;color:#6b8445;margin:0}.model-sub{font-size:8px;color:#96958c;margin:4px 0 0}
-      .stForm{background:#fff;border:1px solid #e4e4dc;border-radius:5px;padding:1.15rem 1.3rem}.stForm label{font-size:11px}.stForm [data-testid="stMarkdownContainer"] h3{font-size:12px;letter-spacing:.04em;color:#526b2e!important;border-bottom:1px solid #ecece6;padding:0 0 8px;margin:.5rem 0 .8rem}.stForm hr{margin:.7rem 0}
-      /* Keep Streamlit input labels and help text legible on its light form surface. */
-      label[data-testid="stWidgetLabel"],label[data-testid="stWidgetLabel"] *,
-      [data-testid="stWidgetLabel"],[data-testid="stWidgetLabel"] *,
-      .stApp label,.stApp label p,[data-testid="stCaptionContainer"],.stCaption{color:#292a24!important;opacity:1!important}
-      [data-baseweb="select"]>div{background:#fff!important;border-color:#c9c9c0!important}
-      [data-baseweb="select"] *,[data-testid="stNumberInput"] input{color:#292a24!important;-webkit-text-fill-color:#292a24!important;opacity:1!important}
-      [role="listbox"],[role="option"]{color:#292a24!important;background:#fff!important}
-      [data-testid="stNumberInput"] button{color:#34352e!important}
-      h1,h2,h3,h4,[data-testid="stMarkdownContainer"] h1,[data-testid="stMarkdownContainer"] h2,[data-testid="stMarkdownContainer"] h3{color:#292a24!important;opacity:1!important}
-      .stForm [data-testid="stMarkdownContainer"] h3{color:#526b2e!important}
-      .kicker,.summary-label,.model-name{opacity:1!important}
-      [data-testid="stFormSubmitButton"] button{background:#292a24;color:white;border:0;min-height:44px;font-weight:600}[data-testid="stFormSubmitButton"] button:hover{background:#41443a;color:white}
-      div[data-testid="stMetric"]{background:#fff;border:1px solid #e4e4dc;padding:12px;border-radius:4px}.result-banner{padding:13px 16px;border-radius:4px;font-size:14px;font-weight:650;margin:.55rem 0 1rem}.risk{background:#fbf4e9;border:1px solid #ead8bc;color:#835b30}.clear{background:#f1f6e9;border:1px solid #dce6ca;color:#526b32}
-      .reason-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.reason-card{background:#fff;border:1px solid #e4e4dc;border-radius:4px;padding:13px 15px;min-height:110px}.reason-top{display:flex;justify-content:space-between;gap:8px}.reason-title{font-size:11px;font-weight:650;margin:0;color:#383930}.reason-delta{font:8px 'DM Mono',monospace;color:#6c8543;white-space:nowrap}.reason-values{font-size:9px;color:#77776d;margin:6px 0}.reason-copy{font-size:9px;line-height:1.6;color:#77776d;margin:0}.fine{font-size:10px;line-height:1.7;color:#77776d}hr{border-color:#e4e4dc}
-      @media(max-width:700px){.block-container{padding:1rem 1rem 2rem}.summary{grid-template-columns:1fr 1fr}.summary-card:first-child{grid-column:1/-1}.model-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.reason-grid{grid-template-columns:1fr}.hero{padding-top:1.2rem}}
-    </style>''',unsafe_allow_html=True)
-    st.markdown('<div style="display:flex;justify-content:space-between;align-items:center"><div class="brand">car<span>.</span>ly</div><div class="kicker">CLAIM EXPLORER · RESEARCH DEMO</div></div>',unsafe_allow_html=True)
-    st.divider()
-    st.markdown('<section class="hero"><div class="kicker">MACHINE LEARNING · VEHICLE INSURANCE</div><h1>Every claim has a <em>story.</em></h1><p class="lead">Enter claim details to see a classifier prediction and inspect which individual inputs shift the model score.</p></section>',unsafe_allow_html=True)
+
+app = FastAPI(title="Car.ly claim prediction demo", docs_url=None, redoc_url=None)
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(ROOT / "prediction-demo.html")
+
+
+@app.get("/prediction-demo.css", include_in_schema=False)
+def stylesheet():
+    return FileResponse(ROOT / "prediction-demo.css", media_type="text/css")
+
+
+@app.get("/prediction-demo.js", include_in_schema=False)
+def javascript():
+    return FileResponse(ROOT / "prediction-demo.js", media_type="application/javascript")
+
+
+@app.get("/api/status")
+def status():
+    if not selected_model_bundle.cache_info().currsize:
+        return {"ready": False, "message": "The top-accuracy model will be prepared on the first prediction."}
+    _, report, _ = selected_model_bundle()
+    selected_model = report["best_model"]
+    return {"ready": True, "model": selected_model, "accuracy": report["accuracy"][selected_model]}
+
+
+@app.post("/api/predict")
+def predict(payload: dict):
     try:
-        models,report,training_features,training_labels=load_models()
+        claim = prepare_claim(payload)
+        model, report, training_features = selected_model_bundle()
+        predicted = int(model.predict(claim)[0])
+        score, score_label = model_score(model, claim)
+        shap_result = shap_explanation(model, claim, training_features)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid claim details: {exc}") from exc
     except Exception as exc:
-        st.error(f"Could not train the project models: {exc}")
-        st.info("Install requirements.txt and confirm that the project dataset is present.")
-        st.stop()
+        raise HTTPException(status_code=500, detail=f"Prediction could not be completed: {exc}") from exc
 
-    selected_model=report["best_model"]
-    accuracy=report["accuracy"][selected_model]
-    st.markdown(f'<div class="summary"><div class="summary-card"><div class="summary-label">Selected automatically · highest accuracy</div><div class="summary-value">{selected_model}</div><p class="summary-sub">Top score among the seven trained models.</p></div><div class="summary-card"><div class="summary-label">Held-out accuracy</div><div class="summary-value">{accuracy:.2f}%</div><p class="summary-sub">This training run · notebook test split</p></div><div class="summary-card"><div class="summary-label">Source claims</div><div class="summary-value">{report["records"]:,}</div><p class="summary-sub">{report["fraud_records"]:,} fraud-labeled records</p></div></div>',unsafe_allow_html=True)
-
-    st.markdown('### Claim details')
-    st.markdown('<p class="fine">Complete each section, then run the selected classifier. Fields follow the project notebook and dataset.</p>',unsafe_allow_html=True)
-    months=list(MONTHS)
-    days=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]
-    makes=list(MAPS["Make"])
-    with st.form("claim_prediction_form"):
-        st.markdown("### 01 · Accident & timing")
-        c=st.columns(3)
-        month=c[0].selectbox("Accident month",months)
-        week=c[1].selectbox("Accident week of month",[1,2,3,4,5])
-        day=c[2].selectbox("Accident weekday",days)
-        c=st.columns(3)
-        area=c[0].selectbox("Accident area",["Urban","Rural"])
-        fault=c[1].selectbox("Fault assigned to",["Policy Holder","Third Party"])
-        police=c[2].selectbox("Police report filed",["Yes","No"])
-
-        st.markdown("### 02 · Claim details")
-        c=st.columns(3)
-        claim_month=c[0].selectbox("Claim filed month",months)
-        claim_week=c[1].selectbox("Claim filed week",[1,2,3,4,5])
-        claim_day=c[2].selectbox("Claim filed weekday",days)
-        c=st.columns(3)
-        days_accident=c[0].selectbox("Days: policy to accident",list(MAPS["Days_Policy_Accident"]))
-        days_claim=c[1].selectbox("Days: policy to claim",list(MAPS["Days_Policy_Claim"]))
-        rating=c[2].selectbox("Driver rating",[1,2,3,4])
-
-        st.markdown("### 03 · Driver & policy")
-        c=st.columns(3)
-        age=c[0].number_input("Driver age",min_value=16,max_value=100,value=38)
-        holder_age=c[1].selectbox("Policyholder age band",list(MAPS["AgeOfPolicyHolder"]))
-        sex=c[2].selectbox("Driver sex",["Male","Female"])
-        c=st.columns(3)
-        marital=c[0].selectbox("Marital status",list(MAPS["MaritalStatus"]))
-        category=c[1].selectbox("Vehicle category",list(MAPS["VehicleCategory"]))
-        base_policy=c[2].selectbox("Base policy",list(MAPS["BasePolicy"]))
-        c=st.columns(3)
-        policy_type=c[0].selectbox("Combined policy type",[f"{cat} - {base}" for cat in MAPS["VehicleCategory"] for base in MAPS["BasePolicy"]])
-        agent=c[1].selectbox("Agent type",["External","Internal"])
-        past_claims=c[2].selectbox("Past claims",list(MAPS["PastNumberOfClaims"]))
-
-        st.markdown("### 04 · Vehicle & incident")
-        c=st.columns(3)
-        make=c[0].selectbox("Vehicle make",makes)
-        vehicle_age=c[1].selectbox("Vehicle age",list(MAPS["AgeOfVehicle"]))
-        vehicle_price=c[2].selectbox("Vehicle value band",list(MAPS["VehiclePrice"]))
-        c=st.columns(3)
-        deductible=c[0].selectbox("Deductible ($)",[300,400,500,700])
-        witness=c[1].selectbox("Witness present",["Yes","No"])
-        supplements=c[2].selectbox("Supplementary reports",list(MAPS["NumberOfSuppliments"]))
-        c=st.columns(3)
-        address_change=c[0].selectbox("Address change before claim",list(MAPS["AddressChange_Claim"]))
-        cars=c[1].selectbox("Cars on policy",list(MAPS["NumberOfCars"]))
-        representative=c[2].number_input("Policy representative number",min_value=1,max_value=16,value=8)
-        c=st.columns(3)
-        year=c[0].selectbox("Accident year",[1994,1995,1996],index=1)
-        submitted=st.form_submit_button("Predict this claim",use_container_width=True)
-
-    if submitted:
-        payload={"Month":month,"WeekOfMonth":week,"DayOfWeek":day,"AccidentArea":area,"Fault":fault,"PoliceReportFiled":police,"MonthClaimed":claim_month,"WeekOfMonthClaimed":claim_week,"DayOfWeekClaimed":claim_day,"Days_Policy_Accident":days_accident,"Days_Policy_Claim":days_claim,"DriverRating":rating,"Age":age,"AgeOfPolicyHolder":holder_age,"Sex":sex,"MaritalStatus":marital,"VehicleCategory":category,"BasePolicy":base_policy,"PolicyType":policy_type,"AgentType":agent,"PastNumberOfClaims":past_claims,"Make":make,"AgeOfVehicle":vehicle_age,"VehiclePrice":vehicle_price,"Deductible":deductible,"WitnessPresent":witness,"NumberOfSuppliments":supplements,"AddressChange_Claim":address_change,"NumberOfCars":cars,"RepNumber":representative,"Year":year}
-        try:
-            claim=prepare_claim(payload)
-            model=models[selected_model]
-            predicted=int(model.predict(claim)[0])
-            value,score_label=model_score(model,claim)
-            shap_result=shap_explanation(model,claim,training_features)
-            st.session_state["prediction_result"]={"model":selected_model,"predicted":predicted,"score":value,"score_label":score_label,"shap":shap_result}
-        except Exception as exc:
-            st.error(f"Could not make this prediction: {exc}")
-
-    result=st.session_state.get("prediction_result")
-    if result and result["model"]==selected_model:
-        st.divider()
-        st.markdown('<div class="kicker">PREDICTION RESULT</div>',unsafe_allow_html=True)
-        verdict="Flagged for review · fraud-labeled class predicted" if result["predicted"] else "No fraud flag predicted · non-fraud class predicted"
-        flavor="risk" if result["predicted"] else "clear"
-        st.markdown(f'<div class="result-banner {flavor}">{verdict}</div>',unsafe_allow_html=True)
-        c=st.columns(3)
-        c[0].metric(result["score_label"],f"{result['score']*100:.1f}%")
-        c[1].metric("Selected model",result["model"])
-        c[2].metric("Held-out accuracy",f"{report['accuracy'][selected_model]:.2f}%")
-        st.markdown("### Why did the model predict this? · SHAP")
-        st.markdown(f'<p class="fine">SHAP starts from a baseline fraud-class score of <strong>{result["shap"]["baseline_display"]}</strong>, then attributes shifts to individual fields. Positive contributions move toward the fraud-labeled class; negative contributions move away.</p>',unsafe_allow_html=True)
-        if result["shap"]["features"]:
-            cards=[]
-            for reason in result["shap"]["features"]:
-                direction="↑ toward fraud" if reason["direction"]=="increased" else "↓ away from fraud"
-                cards.append(f'<div class="reason-card"><div class="reason-top"><p class="reason-title">{reason["label"]}</p><span class="reason-delta">{direction} · {reason["display_impact"]}</span></div><p class="reason-values">This claim: <strong>{reason["value"]}</strong></p><p class="reason-copy">This field {reason["explanation"]}.</p></div>')
-            st.markdown('<div class="reason-grid">'+''.join(cards)+'</div>',unsafe_allow_html=True)
-        else:
-            st.info("SHAP found no meaningful individual feature contributions for this prediction.")
-        st.caption(f'Explanation method: {result["shap"]["method"]}. SHAP explains the model behavior; it does not establish a real-world cause.')
-
-    st.divider()
-
-
-render_app()
+    selected_model = report["best_model"]
+    return {
+        "class": predicted,
+        "model": selected_model,
+        "accuracy": report["accuracy"][selected_model],
+        "fraud_score": round(score * 100, 1),
+        "score_label": score_label,
+        "shap_baseline": shap_result["baseline_display"],
+        "explanation_method": shap_result["method"],
+        "explanation": shap_result["features"],
+        "note": "Model output based on historical training data; this score is not proof of fraud or a calibrated real-world probability.",
+    }
 
 

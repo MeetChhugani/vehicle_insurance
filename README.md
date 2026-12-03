@@ -1,6 +1,12 @@
 # Car.ly claim prediction demo
 
-A Streamlit demo that predicts whether an insurance claim resembles fraud-labeled records in the included dataset. It automatically uses the notebook classifier with the highest reported accuracy and shows SHAP factors behind each prediction.
+A one-page claim prediction demo deployed as a FastAPI app on Vercel. It trains the seven classifiers from the project notebook, selects the highest held-out accuracy model automatically, and explains each result with SHAP.
+
+## Deploy on Vercel
+
+Import this GitHub repository as a Vercel project and deploy the `main` branch. The Python entry point is `app.py`; Vercel serves the claim form from `/` and the prediction endpoint at `/api/predict`.
+
+The first prediction in a fresh serverless instance trains the classifiers. Later requests served by that warm instance reuse its trained model.
 
 ## Run locally
 
@@ -8,13 +14,9 @@ Requirements: Python 3.10 or newer.
 
 ```powershell
 python -m pip install -r requirements.txt
-python -m streamlit run app.py
+python -m uvicorn app:app --reload
 ```
 
-Open the local URL shown in the terminal (usually http://localhost:8501). The app trains its classifiers on first launch.
+Open http://localhost:8000.
 
-## Deploy
-
-Deploy this repository as a Streamlit app and set the main file to `app.py`.
-
-This is an academic demonstration. Model predictions and SHAP values describe learned patterns in this dataset; they do not establish that a claim is fraudulent.
+The model score and SHAP explanation describe behavior learned from historical records. They do not prove fraud or provide a calibrated real-world probability.

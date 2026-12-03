@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app.py": {
+      "maxDuration": 300,
+      "includeFiles": "{prediction-demo.html,prediction-demo.css,prediction-demo.js,data/fraud_oracle.csv}"
+    }
+  }
+}
