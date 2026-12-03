@@ -89,9 +89,12 @@ def shap_explanation(model, claim: pd.DataFrame, training_features: pd.DataFrame
     """Return per-claim SHAP contributions for the fraud-class score."""
     import shap
 
-    if training_features is None or training_features.empty:
+    if training_features is None or len(training_features) == 0:
         raise RuntimeError("Training reference data is not available for SHAP.")
-    background = training_features.sample(min(32, len(training_features)), random_state=17)
+    if isinstance(training_features, pd.DataFrame):
+        background = training_features.sample(min(32, len(training_features)), random_state=17).to_numpy()
+    else:
+        background = np.asarray(training_features)
     supports_probability = hasattr(model, "predict_proba")
     tree_model = model.__class__.__name__ == "RandomForestClassifier"
 
