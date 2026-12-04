@@ -3,3 +3,28 @@
 .model-picker{display:flex;flex-direction:column;gap:7px;padding:15px 0 3px;font-size:8px;font-weight:600;color:#55564f}.model-picker select{height:37px;padding:0 9px;border:1px solid #e5e5df;background:#fff;color:#42433c;font:9px var(--display)}.explanation{margin-top:15px;border-top:1px solid #dfe0d6;padding-top:13px}.explanation h3{font-size:10px;margin:0 0 9px}.explanation-intro{font:7px/1.65 var(--mono);color:#77776d;margin:0 0 10px}.reason-list{display:grid;gap:7px}.reason-item{display:grid;grid-template-columns:1fr auto;gap:7px 12px;align-items:center;background:#ffffffab;border:1px solid #e6e7df;padding:8px 9px}.reason-main{font-size:8px;color:#45463e}.reason-main strong{font-weight:650}.reason-direction{font:7px var(--mono);color:#657d3e}.result-review .reason-direction{color:#936331}.reason-basis{grid-column:1/-1;font-size:7px;line-height:1.55;color:#77776e}.result-footnote{display:block;margin-top:10px}.model-picker select:focus{outline:2px solid #849c5533;border-color:#849c55}
 
 .model-status{display:block!important;margin:18px 0 0;padding:10px 12px;border-left:2px solid #849c55;background:#f0f3e9;color:#626755;font:8px/1.6 var(--mono)}
+
+/* Give the claim form more room and make each control easier to read. */
+.page-shell{width:min(1480px,calc(100% - 72px));grid-template-columns:minmax(380px,.78fr) minmax(0,1.22fr);gap:clamp(38px,5vw,82px)}
+.claim-form{padding:32px 34px 30px}
+.claim-form fieldset{padding:22px 0 21px}
+.claim-form legend{font-size:13px;margin-bottom:15px}
+.form-grid{gap:17px 16px}
+.form-grid label{gap:8px;font-size:10px}
+.form-grid select,.form-grid input[type=number]{height:48px;padding:0 13px;font-size:12px}
+.form-heading{font-size:9px;padding-bottom:20px}
+.required-note{font-size:8px}
+.field-hint{font-size:8px}
+
+@media(max-width:1100px){
+  .page-shell{width:min(920px,calc(100% - 48px));grid-template-columns:1fr;gap:30px;padding-top:42px}
+  .intro{position:static}
+  .intro-text,.research-note,.model-status{max-width:560px}
+}
+@media(max-width:520px){
+  .page-shell{width:calc(100% - 28px);padding-top:28px;padding-bottom:47px}
+  .claim-form{padding:20px 16px}
+  .form-grid{gap:13px 10px}
+  .form-grid label{font-size:9px}
+  .form-grid select,.form-grid input[type=number]{height:44px;padding-inline:9px;font-size:11px}
+}
